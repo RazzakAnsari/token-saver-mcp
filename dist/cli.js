@@ -70,6 +70,32 @@ function removeSessionHook() {
     writeJson(globalHooksFile, json);
     return true;
 }
+function bankName(dir) {
+    const name = path.basename(dir.replace(/[\\/]+$/, "")).toLowerCase().replace(/[^a-z0-9._-]+/g, "-");
+    return name || null;
+}
+function readStdinJson(timeoutMs = 1500) {
+    if (process.stdin.isTTY)
+        return Promise.resolve(null);
+    return new Promise((resolve) => {
+        let data = "";
+        const done = () => {
+            clearTimeout(timer);
+            process.stdin.pause();
+            try {
+                resolve(data.trim() ? JSON.parse(data) : null);
+            }
+            catch {
+                resolve(null);
+            }
+        };
+        const timer = setTimeout(done, timeoutMs);
+        process.stdin.setEncoding("utf8");
+        process.stdin.on("data", (chunk) => (data += chunk));
+        process.stdin.on("end", done);
+        process.stdin.on("error", done);
+    });
+}
 function flag(args, name) {
     const i = args.indexOf(name);
     return i >= 0 ? args[i + 1] : undefined;
@@ -161,7 +187,11 @@ export async function runCli(cmd, args) {
             if (args[0] !== "session-start")
                 throw new Error(`unknown hook: ${args[0]}`);
             const { USAGE_RULE } = await import("./instructions.js");
-            process.stdout.write(JSON.stringify({ additional_context: USAGE_RULE }) + "\n");
+            const input = await readStdinJson();
+            const roots = Array.isArray(input?.workspace_roots) ? input.workspace_roots : [];
+            const bank = typeof roots[0] === "string" ? bankName(roots[0]) : null;
+            const context = bank ? `${USAGE_RULE} In this workspace pass bank="${bank}" to token-saver tools.` : USAGE_RULE;
+            process.stdout.write(JSON.stringify({ additional_context: context }) + "\n");
             return;
         }
         case "stats": {

@@ -16,6 +16,7 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "test": "node test/smoke.mjs",
+    "bench": "node bench/compare.mjs",
     "setup:cursor": "node dist/index.js setup cursor"
   },
   "engines": {

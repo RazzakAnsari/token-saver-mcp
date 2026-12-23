@@ -20,6 +20,7 @@ import {
   recall,
   reflect,
   retain,
+  type MemoryKind,
 } from "./memory.js";
 import { sessionEnd, sessionStart } from "./session.js";
 import { savingsReport } from "./stats.js";
@@ -36,10 +37,23 @@ function wrap<A>(fn: (args: A) => Promise<string> | string): (args: A) => Promis
   };
 }
 
-const kind = z.enum(MEMORY_KINDS);
-const bank = z.string().optional().describe("Memory bank; defaults to the current project");
+/** Limits are enforced here rather than in the schema: schemas are sent with every model request. */
+function clamp(v: number | undefined, min: number, max: number): number | undefined {
+  return v === undefined ? undefined : Math.min(max, Math.max(min, Math.round(v)));
+}
 
-const INSTRUCTIONS = `token-saver keeps prompts small with local memory, cached file reads and compression. ${USAGE_RULE}`;
+function asKind(v: string | undefined): MemoryKind | undefined {
+  return v && (MEMORY_KINDS as readonly string[]).includes(v) ? (v as MemoryKind) : undefined;
+}
+
+const kind = z.enum(MEMORY_KINDS).optional();
+const str = z.string().optional();
+const num = z.number().optional();
+const strs = z.array(z.string()).optional();
+
+function retainSummary(r: { id: number; status: string; superseded: number[] }[]): string {
+  return r.map((x) => `#${x.id} ${x.status}${x.superseded.length ? ` (replaced #${x.superseded.join(",#")})` : ""}`).join(", ");
+}
 
 function bankFromRoot(uri: string): string | null {
   try {
@@ -52,7 +66,7 @@ function bankFromRoot(uri: string): string | null {
 }
 
 export function createServer(): McpServer {
-  const server = new McpServer({ name: "token-saver", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "token-saver", version: "0.1.0" }, { instructions: USAGE_RULE });
 
   server.server.oninitialized = () => {
     if (process.env.TOKEN_SAVER_BANK || !server.server.getClientCapabilities()?.roots) return;
@@ -68,107 +82,84 @@ export function createServer(): McpServer {
   server.registerTool(
     "session_start",
     {
-      description: "Start of a task: returns a compact brief (preferences, recent sessions, relevant memory) and a session_id. Use instead of re-reading history.",
-      inputSchema: {
-        goal: z.string().describe("What the user wants in this task"),
-        bank,
-        token_budget: z.number().int().min(100).max(4000).optional(),
-      },
+      description: "Call first on a task. Returns a short memory brief and session_id.",
+      inputSchema: { goal: z.string(), bank: str, token_budget: num },
     },
-    wrap(({ goal, bank, token_budget }) => sessionStart(goal, bank, token_budget)),
+    wrap(({ goal, bank, token_budget }) => sessionStart(goal, bank, clamp(token_budget, 100, 4000))),
   );
 
   server.registerTool(
     "session_end",
     {
-      description: "End of a task: store a short summary plus durable facts/decisions so the next session needs fewer tokens.",
+      description: "Call when a task ends: 2-5 sentence summary plus durable facts. key replaces older facts with the same key.",
       inputSchema: {
         session_id: z.string(),
-        summary: z.string().describe("2-5 sentences: what was done and what is left"),
-        facts: z
-          .array(
-            z.object({
-              content: z.string(),
-              kind: kind.optional(),
-              key: z.string().optional().describe("Stable key; a newer fact with the same key replaces the old one"),
-              tags: z.array(z.string()).optional(),
-              importance: z.number().min(0).max(1).optional(),
-            }),
-          )
-          .optional(),
+        summary: z.string(),
+        facts: z.array(z.object({ content: z.string(), kind, key: str })).optional(),
       },
     },
     wrap(async ({ session_id, summary, facts }) => {
       const r = await sessionEnd(session_id, summary, facts);
-      const f = r.facts.map((x) => `#${x.id} ${x.status}${x.superseded.length ? ` (replaced #${x.superseded.join(",#")})` : ""}`);
-      return `session closed. summary #${r.summaryId ?? "-"}${f.length ? `; facts: ${f.join(", ")}` : ""}`;
+      return `session closed. summary #${r.summaryId ?? "-"}${r.facts.length ? `; facts: ${retainSummary(r.facts)}` : ""}`;
     }),
   );
 
   server.registerTool(
     "memory_retain",
     {
-      description: "Save a durable fact, preference, decision or snippet locally. Duplicates are merged automatically; use key to overwrite outdated facts.",
-      inputSchema: {
-        content: z.string(),
-        bank,
-        kind: kind.optional(),
-        key: z.string().optional().describe("e.g. 'db.engine'; replaces older memories with the same key"),
-        tags: z.array(z.string()).optional(),
-        importance: z.number().min(0).max(1).optional(),
-        ttl_days: z.number().positive().optional().describe("Auto-expire after N days"),
-      },
+      description: "Save a fact/preference/decision locally. Duplicates merge; key (e.g. db.engine) replaces older values.",
+      inputSchema: { content: z.string(), bank: str, kind, key: str, tags: strs, importance: num, ttl_days: num },
     },
-    wrap(async (args) => {
-      const r = await retain(args);
-      return r.map((x) => `#${x.id} ${x.status}${x.superseded.length ? ` (replaced #${x.superseded.join(",#")})` : ""}`).join("\n");
-    }),
+    wrap(async (a) =>
+      retainSummary(
+        await retain({
+          ...a,
+          importance: a.importance === undefined ? undefined : Math.min(1, Math.max(0, a.importance)),
+          ttl_days: a.ttl_days && a.ttl_days > 0 ? a.ttl_days : undefined,
+        }),
+      ),
+    ),
   );
 
   server.registerTool(
     "memory_recall",
     {
-      description: "Hybrid (keyword + semantic) search of local memory. Returns only the top matches within a token budget.",
-      inputSchema: {
-        query: z.string(),
-        bank,
-        top_k: z.number().int().min(1).max(30).optional(),
-        token_budget: z.number().int().min(50).max(8000).optional(),
-        kinds: z.array(kind).optional(),
-        tags: z.array(z.string()).optional(),
-      },
+      description: "Search local memory (keyword + semantic). Returns top matches within a token budget.",
+      inputSchema: { query: z.string(), bank: str, top_k: num, token_budget: num },
     },
-    wrap(async (args) => formatHits(await recall(args))),
+    wrap(async (a) =>
+      formatHits(
+        await recall({ query: a.query, bank: a.bank, top_k: clamp(a.top_k, 1, 30), token_budget: clamp(a.token_budget, 50, 8000) }),
+      ),
+    ),
   );
 
   server.registerTool(
     "memory_reflect",
     {
-      description: "Condense everything memory knows about a question into a few cited bullet points (extractive, no LLM).",
-      inputSchema: { query: z.string(), bank, token_budget: z.number().int().min(50).max(4000).optional() },
+      description: "Condense what memory knows about a question into a few cited bullets.",
+      inputSchema: { query: z.string(), bank: str, token_budget: num },
     },
-    wrap(({ query, bank, token_budget }) => reflect(query, bank, token_budget)),
+    wrap(({ query, bank, token_budget }) => reflect(query, bank, clamp(token_budget, 50, 4000))),
   );
 
   server.registerTool(
     "memory_admin",
     {
-      description: "Manage memory: list, forget (ids or key), history (id), banks, maintain (dedupe/expire/backfill), export (JSON), stats (tokens saved), status.",
+      description: "action: list | forget (ids or key) | history (ids[0]) | banks | maintain | export | stats | status",
       inputSchema: {
         action: z.enum(["list", "forget", "history", "banks", "maintain", "export", "stats", "status"]),
-        bank,
-        kind: kind.optional(),
-        ids: z.array(z.number().int()).optional(),
-        key: z.string().optional(),
-        limit: z.number().int().min(1).max(200).optional(),
-        offset: z.number().int().min(0).optional(),
-        days: z.number().int().min(1).optional(),
+        bank: str,
+        kind: str,
+        ids: z.array(z.number()).optional(),
+        key: str,
+        limit: num,
       },
     },
     wrap(async (a) => {
       switch (a.action) {
         case "list": {
-          const rows = listMemories(a.bank, a.kind, a.limit ?? 20, a.offset ?? 0);
+          const rows = listMemories(a.bank, asKind(a.kind), clamp(a.limit, 1, 200) ?? 20, 0);
           return rows.length ? formatHits(rows) : "(empty)";
         }
         case "forget": {
@@ -189,7 +180,7 @@ export function createServer(): McpServer {
         case "export":
           return `exported to ${exportBank(a.bank)}`;
         case "stats":
-          return savingsReport(a.days ?? 30);
+          return savingsReport(clamp(a.limit, 1, 3650) ?? 30);
         case "status":
           return `data: ${config.dbPath}\ndefault bank: ${config.defaultBank}\nembeddings: ${embedderStatus()}\nfile roots: ${config.roots.length ? config.roots.join(", ") : "unrestricted"}`;
       }
@@ -199,16 +190,11 @@ export function createServer(): McpServer {
   server.registerTool(
     "compress_text",
     {
-      description: "Shrink long logs, stack traces, JSON, code or prose before reasoning over them. Original is kept locally; fetch details with expand_ref.",
-      inputSchema: {
-        text: z.string(),
-        mode: z.enum(["auto", "log", "code", "json", "prose"]).optional(),
-        max_tokens: z.number().int().min(50).max(8000).optional(),
-        query: z.string().optional().describe("What you care about; biases prose selection"),
-      },
+      description: "Shrink long logs/JSON/code/prose (>100 lines). Original kept locally; use expand_ref for exact lines.",
+      inputSchema: { text: z.string(), mode: z.enum(["auto", "log", "code", "json", "prose"]).optional(), max_tokens: num, query: str },
     },
     wrap(({ text, mode, max_tokens, query }) => {
-      const r = compress(text, mode, max_tokens, query);
+      const r = compress(text, mode, clamp(max_tokens, 50, 8000), query);
       return `[${r.mode} ~${r.before}→~${r.after} tokens, ref ${r.ref}]\n${r.text}`;
     }),
   );
@@ -216,33 +202,40 @@ export function createServer(): McpServer {
   server.registerTool(
     "expand_ref",
     {
-      description: "Get exact lines from text stored by compress_text: by line range or regex grep with context.",
-      inputSchema: {
-        ref: z.string(),
-        start_line: z.number().int().min(1).optional(),
-        end_line: z.number().int().min(1).optional(),
-        grep: z.string().optional(),
-        context: z.number().int().min(0).max(20).optional(),
-        max_tokens: z.number().int().min(50).max(8000).optional(),
-      },
+      description: "Exact lines from a compress_text ref, by line range or regex grep.",
+      inputSchema: { ref: z.string(), start_line: num, end_line: num, grep: str, context: num },
     },
-    wrap((args) => expand(args)),
+    wrap((a) =>
+      expand({
+        ref: a.ref,
+        start_line: clamp(a.start_line, 1, Number.MAX_SAFE_INTEGER),
+        end_line: clamp(a.end_line, 1, Number.MAX_SAFE_INTEGER),
+        grep: a.grep,
+        context: clamp(a.context, 0, 20),
+      }),
+    ),
   );
 
   server.registerTool(
     "file_read",
     {
-      description: "Token-efficient file read. With session_id: unchanged files are not re-sent and changed files come back as a diff. Large files return an outline; use mode=lines for ranges.",
+      description: "Read a file. With session_id, unchanged files return UNCHANGED and edits return a diff. Large files return an outline; mode=lines for ranges; force=true for full.",
       inputSchema: {
-        path: z.string().describe("Absolute path, or relative to the server's working directory"),
+        path: z.string(),
         mode: z.enum(["auto", "full", "outline", "lines"]).optional(),
-        start_line: z.number().int().min(1).optional(),
-        end_line: z.number().int().min(1).optional(),
-        session_id: z.string().optional(),
-        force: z.boolean().optional().describe("Return full content even if unchanged"),
+        start_line: num,
+        end_line: num,
+        session_id: str,
+        force: z.boolean().optional(),
       },
     },
-    wrap((args) => readFileCached(args)),
+    wrap((a) =>
+      readFileCached({
+        ...a,
+        start_line: clamp(a.start_line, 1, Number.MAX_SAFE_INTEGER),
+        end_line: clamp(a.end_line, 1, Number.MAX_SAFE_INTEGER),
+      }),
+    ),
   );
 
   return server;

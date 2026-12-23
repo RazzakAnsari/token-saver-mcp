@@ -18,7 +18,22 @@ Inspired by [Hindsight](https://github.com/hindsightai/hindsight)'s retain / rec
 | `expand_ref` | Fetching exact lines from compressed text by range or regex |
 | `memory_admin` | list / forget / history / banks / maintain / export / stats / status |
 
-There are only nine tools on purpose: every tool description is sent to the model with each prompt.
+There are only nine tools, with short schemas, on purpose: tool descriptions are sent to the model with each request.
+
+## Benchmark
+
+`npm run bench` replays real tasks on this repo's own files and real npm output, normal workflow vs token-saver (estimated tokens):
+
+| Scenario | Normal | Plugin | Saved |
+| --- | ---: | ---: | ---: |
+| Read 14 source files, then revisit them | 33,980 | 17,383 | 49% |
+| Re-read a file after a small edit | 900 | 98 | 89% |
+| Failing `npm install` log (36 lines) | 730 | 665 | 9% |
+| `npm ls --all` output (244 lines) | 2,118 | 384 | 82% |
+| New chat: regain project context | 1,665 | 674 | 60% |
+| **Total** | **39,393** | **19,204** | **51%** |
+
+The plugin's fixed cost is about 1,250 tokens per model request (tool schemas + instructions) in clients that send full schemas every time. Short outputs barely benefit; the gains come from long output, repeated file reads and memory across chats.
 
 ## Install (global, every project)
 
