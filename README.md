@@ -94,7 +94,8 @@ token-saver-mcp export [bank]    # JSON export to ~/.token-saver/exports
 ```bash
 git clone https://github.com/RazzakAnsari/token-saver-mcp
 cd token-saver-mcp
-npm install        # also builds dist/
+npm install
+npm run build      # compiles src/ to dist/ (dist/ is committed so global installs need no build)
 npm test           # end-to-end test over MCP stdio
 ```
 
