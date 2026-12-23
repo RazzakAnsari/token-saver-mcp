@@ -1,0 +1,52 @@
+{
+  "name": "token-saver-mcp",
+  "version": "0.1.0",
+  "description": "Local-first MCP server that cuts prompt tokens with hybrid memory recall, compression, cached file reads and session briefs.",
+  "type": "module",
+  "bin": {
+    "token-saver-mcp": "dist/index.js"
+  },
+  "main": "dist/index.js",
+  "files": [
+    "dist",
+    "templates",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepare": "tsc -p tsconfig.json",
+    "start": "node dist/index.js",
+    "test": "node test/smoke.mjs",
+    "setup:cursor": "node dist/index.js setup cursor"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "keywords": [
+    "mcp",
+    "memory",
+    "tokens",
+    "cursor",
+    "local-first"
+  ],
+  "license": "MIT",
+  "author": "RazzakAnsari",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/RazzakAnsari/token-saver-mcp.git"
+  },
+  "homepage": "https://github.com/RazzakAnsari/token-saver-mcp#readme",
+  "bugs": "https://github.com/RazzakAnsari/token-saver-mcp/issues",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "diff": "^9.0.0",
+    "zod": "^4.3.2"
+  },
+  "optionalDependencies": {
+    "@huggingface/transformers": "^4.3.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.0"
+  }
+}
