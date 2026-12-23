@@ -219,9 +219,10 @@ export function createServer(): McpServer {
   server.registerTool(
     "file_read",
     {
-      description: "Read a file. With session_id, unchanged files return UNCHANGED and edits return a diff. Large files return an outline; mode=lines for ranges; force=true for full.",
+      description: "Read a file. symbol=<name> returns one function/class. With session_id, unchanged files return UNCHANGED and edits a diff. Large files return an outline; force=true for full.",
       inputSchema: {
         path: z.string(),
+        symbol: str,
         mode: z.enum(["auto", "full", "outline", "lines"]).optional(),
         start_line: num,
         end_line: num,

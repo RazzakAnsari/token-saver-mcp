@@ -54,12 +54,18 @@ function keywordSearch(bank, text, limit) {
     const q = ftsQuery(text);
     if (!q)
         return [];
+    const list = Array.isArray(bank) ? bank : [bank];
     const rows = db
         .prepare(`SELECT m.id AS id FROM memories_fts f JOIN memories m ON m.id = f.rowid
-       WHERE memories_fts MATCH ? AND m.bank = ? AND ${active("m")}
+       WHERE memories_fts MATCH ? AND m.bank IN (${list.map(() => "?").join(",")}) AND ${active("m")}
        ORDER BY bm25(memories_fts) LIMIT ?`)
-        .all(q, bank, now(), limit);
+        .all(q, ...list, now(), limit);
     return rows.map((r) => r.id);
+}
+/** The project bank plus the shared global bank (preferences that apply to every project). */
+export function scopeBanks(bank) {
+    const b = bank || config.defaultBank;
+    return b === config.globalBank ? [b] : [b, config.globalBank];
 }
 // ---------- retain ----------
 function mergeTags(a, b = []) {
@@ -136,7 +142,7 @@ function retainOne(bank, content, input, vec) {
     });
 }
 export async function retain(input) {
-    const bank = input.bank || config.defaultBank;
+    const bank = input.bank || (input.kind === "preference" ? config.globalBank : config.defaultBank);
     const content = input.content.trim();
     if (!content)
         throw new Error("content is empty");
@@ -145,7 +151,7 @@ export async function retain(input) {
     return pieces.map((p, i) => retainOne(bank, p, input, vecs?.[i] ?? null));
 }
 export async function recall(opts) {
-    const bank = opts.bank || config.defaultBank;
+    const banks = scopeBanks(opts.bank);
     const topK = opts.top_k ?? 8;
     const budget = opts.token_budget ?? 800;
     const t = now();
@@ -153,10 +159,12 @@ export async function recall(opts) {
     const fused = new Map();
     const addRanks = (ids, weight) => ids.forEach((id, rank) => fused.set(id, (fused.get(id) ?? 0) + weight / (60 + rank)));
     if (opts.query.trim()) {
-        addRanks(keywordSearch(bank, opts.query, pool), 1);
+        addRanks(keywordSearch(banks, opts.query, pool), 1);
         const qv = (await embed([opts.query]))?.[0];
-        if (qv)
-            addRanks(vectorSearch(bank, qv, pool).map((v) => v.id), 1);
+        if (qv) {
+            const vs = banks.flatMap((b) => vectorSearch(b, qv, pool)).sort((a, b) => b.sim - a.sim);
+            addRanks(vs.slice(0, pool).map((v) => v.id), 1);
+        }
         if (fused.size === 0)
             return [];
     }
@@ -167,8 +175,9 @@ export async function recall(opts) {
     }
     else {
         rows = db
-            .prepare(`SELECT ${COLS} FROM memories WHERE bank = ? AND ${active()} ORDER BY importance DESC, updated_at DESC LIMIT ?`)
-            .all(bank, t, pool);
+            .prepare(`SELECT ${COLS} FROM memories WHERE bank IN (${banks.map(() => "?").join(",")}) AND ${active()}
+         ORDER BY importance DESC, updated_at DESC LIMIT ?`)
+            .all(...banks, t, pool);
     }
     const kindFilter = opts.kinds?.length ? new Set(opts.kinds) : null;
     const tagFilter = opts.tags?.map((x) => x.toLowerCase()) ?? [];
@@ -212,7 +221,7 @@ export function formatHits(hits) {
         return "(no matching memories)";
     return hits
         .map((h) => {
-        const tags = h.tags ? `|${h.tags}` : "";
+        const tags = (h.bank === config.globalBank ? "|global" : "") + (h.tags ? `|${h.tags}` : "");
         return `#${h.id} [${h.kind}${tags}] ${h.content.replace(/\n{3,}/g, "\n\n")}`;
     })
         .join("\n");

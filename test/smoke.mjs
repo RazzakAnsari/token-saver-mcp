@@ -83,6 +83,15 @@ console.log(third.split("\n").slice(0, 12).join("\n"));
 assert.match(third, /diff/);
 console.log(`first read ${first.length} chars, unchanged ${second.length} chars, diff ${third.length} chars`);
 console.log((await call("file_read", { path: sample, mode: "outline" })).split("\n").slice(0, 5).join("\n"));
+const sym = await call("file_read", { path: sample, symbol: "fn5" });
+console.log(sym);
+assert.match(sym, /lines 16-18/);
+assert.doesNotMatch(sym, /fn6/);
+
+console.log("\n# preferences are shared across projects");
+const otherProject = await call("memory_recall", { query: "typescript strict pnpm", bank: "another-project" });
+console.log(otherProject);
+assert.match(otherProject, /\|global\].*TypeScript/);
 
 console.log("\n# compress log");
 const log = [

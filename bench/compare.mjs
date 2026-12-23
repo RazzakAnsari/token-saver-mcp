@@ -59,6 +59,12 @@ const add = (scenario, normal, saver) => rows.push({ scenario, normal, saver });
   const target = path.join(work, "src", "session.ts");
   fs.appendFileSync(target, "\nexport const BRIEF_VERSION = 2;\n");
   add("Re-read a file after a small edit", tok(fs.readFileSync(target, "utf8")), tok(await call("file_read", { path: target, session_id: s })));
+
+  // Work on one function in a large file
+  const big = path.join(work, "src", "memory.ts");
+  const outlineRead = await call("file_read", { path: big, mode: "outline" });
+  const symbolRead = await call("file_read", { path: big, symbol: "recall" });
+  add("Change one function in a large file (outline + symbol)", tok(fs.readFileSync(big, "utf8")), tok(outlineRead) + tok(symbolRead));
 }
 
 // 3. Real failing npm output (verbose install of a package that does not exist)

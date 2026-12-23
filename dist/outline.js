@@ -41,6 +41,69 @@ export function guessLanguage(text) {
         return "md";
     return null;
 }
+/**
+ * Finds the declaration of `name` and returns its 1-based line range, including leading
+ * comments/decorators. Uses indentation for Python/Ruby-like blocks, brace balance otherwise.
+ */
+export function findSymbol(text, name, lang, maxLines = 400) {
+    const lines = text.split(/\r?\n/);
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const nameRe = new RegExp(`(^|[^\\w$])${escaped}([^\\w$]|$)`);
+    const entries = outline(text, lang, 5000);
+    let declIdx = -1;
+    for (const e of entries) {
+        const lineNo = Number(e.slice(1, e.indexOf(":")));
+        if (nameRe.test(lines[lineNo - 1])) {
+            declIdx = lineNo - 1;
+            break;
+        }
+    }
+    if (declIdx < 0) {
+        const declRe = new RegExp(`\\b(function|class|def|fn|func|interface|type|enum|struct|trait|const|let|var)\\s+${escaped}\\b`);
+        declIdx = lines.findIndex((l) => declRe.test(l));
+    }
+    if (declIdx < 0)
+        return null;
+    let start = declIdx;
+    while (start > 0 && /^\s*(\/\/|\/\*|\*|#(?!!)|@|""")/.test(lines[start - 1]) && declIdx - start < 15)
+        start--;
+    const indentOf = (l) => l.match(/^\s*/)[0].length;
+    const decl = lines[declIdx];
+    let end = declIdx;
+    if (lang === "py" || lang === "rb" || /:\s*(#.*)?$/.test(decl)) {
+        const base = indentOf(decl);
+        for (let i = declIdx + 1; i < lines.length && i - declIdx < maxLines; i++) {
+            if (!lines[i].trim())
+                continue;
+            if (indentOf(lines[i]) <= base && !/^\s*(end\b|\)|\])/.test(lines[i]))
+                break;
+            end = i;
+        }
+        if (lang === "rb" && /^\s*end\b/.test(lines[end + 1] ?? ""))
+            end++;
+    }
+    else {
+        let depth = 0;
+        let opened = false;
+        for (let i = declIdx; i < lines.length && i - declIdx < maxLines; i++) {
+            const code = lines[i].replace(/(["'`])(?:\\.|(?!\1).)*\1/g, "").replace(/\/\/.*$/, "");
+            for (const ch of code) {
+                if (ch === "{") {
+                    depth++;
+                    opened = true;
+                }
+                else if (ch === "}")
+                    depth--;
+            }
+            end = i;
+            if (opened && depth <= 0)
+                break;
+            if (!opened && /;\s*$/.test(code) && i - declIdx < 3)
+                break;
+        }
+    }
+    return { start: start + 1, end: end + 1 };
+}
 /** Returns "L<line>: <signature>" entries for top-level-ish declarations. */
 export function outline(text, lang, maxEntries = 300) {
     const lines = text.split(/\r?\n/);

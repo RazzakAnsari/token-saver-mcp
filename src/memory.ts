@@ -107,17 +107,24 @@ function ftsQuery(text: string): string | null {
   return terms.map((t) => `"${t.replace(/"/g, "")}"${t.length >= 4 ? "*" : ""}`).join(" OR ");
 }
 
-function keywordSearch(bank: string, text: string, limit: number): number[] {
+function keywordSearch(bank: string | string[], text: string, limit: number): number[] {
   const q = ftsQuery(text);
   if (!q) return [];
+  const list = Array.isArray(bank) ? bank : [bank];
   const rows = db
     .prepare(
       `SELECT m.id AS id FROM memories_fts f JOIN memories m ON m.id = f.rowid
-       WHERE memories_fts MATCH ? AND m.bank = ? AND ${active("m")}
+       WHERE memories_fts MATCH ? AND m.bank IN (${list.map(() => "?").join(",")}) AND ${active("m")}
        ORDER BY bm25(memories_fts) LIMIT ?`,
     )
-    .all(q, bank, now(), limit) as { id: number }[];
+    .all(q, ...list, now(), limit) as { id: number }[];
   return rows.map((r) => r.id);
+}
+
+/** The project bank plus the shared global bank (preferences that apply to every project). */
+export function scopeBanks(bank?: string): string[] {
+  const b = bank || config.defaultBank;
+  return b === config.globalBank ? [b] : [b, config.globalBank];
 }
 
 // ---------- retain ----------
@@ -234,7 +241,7 @@ function retainOne(bank: string, content: string, input: RetainInput, vec: Float
 }
 
 export async function retain(input: RetainInput): Promise<RetainResult[]> {
-  const bank = input.bank || config.defaultBank;
+  const bank = input.bank || (input.kind === "preference" ? config.globalBank : config.defaultBank);
   const content = input.content.trim();
   if (!content) throw new Error("content is empty");
   const pieces = chunkText(content, 300);
@@ -254,7 +261,7 @@ export interface RecallOptions {
 }
 
 export async function recall(opts: RecallOptions): Promise<Hit[]> {
-  const bank = opts.bank || config.defaultBank;
+  const banks = scopeBanks(opts.bank);
   const topK = opts.top_k ?? 8;
   const budget = opts.token_budget ?? 800;
   const t = now();
@@ -265,9 +272,12 @@ export async function recall(opts: RecallOptions): Promise<Hit[]> {
     ids.forEach((id, rank) => fused.set(id, (fused.get(id) ?? 0) + weight / (60 + rank)));
 
   if (opts.query.trim()) {
-    addRanks(keywordSearch(bank, opts.query, pool), 1);
+    addRanks(keywordSearch(banks, opts.query, pool), 1);
     const qv = (await embed([opts.query]))?.[0];
-    if (qv) addRanks(vectorSearch(bank, qv, pool).map((v) => v.id), 1);
+    if (qv) {
+      const vs = banks.flatMap((b) => vectorSearch(b, qv, pool)).sort((a, b) => b.sim - a.sim);
+      addRanks(vs.slice(0, pool).map((v) => v.id), 1);
+    }
     if (fused.size === 0) return [];
   }
 
@@ -277,8 +287,11 @@ export async function recall(opts: RecallOptions): Promise<Hit[]> {
     rows = db.prepare(`SELECT ${COLS} FROM memories WHERE id IN (${ids.map(() => "?").join(",")})`).all(...ids) as unknown as MemoryRow[];
   } else {
     rows = db
-      .prepare(`SELECT ${COLS} FROM memories WHERE bank = ? AND ${active()} ORDER BY importance DESC, updated_at DESC LIMIT ?`)
-      .all(bank, t, pool) as unknown as MemoryRow[];
+      .prepare(
+        `SELECT ${COLS} FROM memories WHERE bank IN (${banks.map(() => "?").join(",")}) AND ${active()}
+         ORDER BY importance DESC, updated_at DESC LIMIT ?`,
+      )
+      .all(...banks, t, pool) as unknown as MemoryRow[];
   }
 
   const kindFilter = opts.kinds?.length ? new Set(opts.kinds) : null;
@@ -318,11 +331,11 @@ export async function recall(opts: RecallOptions): Promise<Hit[]> {
   return picked;
 }
 
-export function formatHits(hits: Pick<Hit, "id" | "kind" | "tags" | "content">[]): string {
+export function formatHits(hits: (Pick<Hit, "id" | "kind" | "tags" | "content"> & { bank?: string })[]): string {
   if (hits.length === 0) return "(no matching memories)";
   return hits
     .map((h) => {
-      const tags = h.tags ? `|${h.tags}` : "";
+      const tags = (h.bank === config.globalBank ? "|global" : "") + (h.tags ? `|${h.tags}` : "");
       return `#${h.id} [${h.kind}${tags}] ${h.content.replace(/\n{3,}/g, "\n\n")}`;
     })
     .join("\n");

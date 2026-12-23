@@ -13,10 +13,10 @@ export async function sessionStart(goal: string, bank?: string, budget = 800): P
 
   const prefs = db
     .prepare(
-      `SELECT id, kind, tags, content FROM memories WHERE bank = ? AND kind = 'preference' AND superseded_by IS NULL
-       AND (expires_at IS NULL OR expires_at > ?) ORDER BY importance DESC, hits DESC LIMIT 5`,
+      `SELECT id, bank, kind, tags, content FROM memories WHERE bank IN (?, ?) AND kind = 'preference' AND superseded_by IS NULL
+       AND (expires_at IS NULL OR expires_at > ?) ORDER BY importance DESC, hits DESC LIMIT 6`,
     )
-    .all(b, now()) as { id: number; kind: string; tags: string; content: string }[];
+    .all(b, config.globalBank, now()) as { id: number; bank: string; kind: string; tags: string; content: string }[];
   if (prefs.length) {
     const block = `## Standing preferences\n${formatHits(prefs)}`;
     const cut = truncateToTokens(block, Math.floor(budget * 0.25));
@@ -81,7 +81,8 @@ export async function sessionEnd(
 
   const results: RetainResult[] = [];
   for (const f of facts) {
-    results.push(...(await retain({ ...f, bank: s.bank, source: sessionId })));
+    const bank = f.kind === "preference" ? undefined : s.bank;
+    results.push(...(await retain({ ...f, bank, source: sessionId })));
   }
   db.prepare("DELETE FROM file_seen WHERE session_id = ?").run(sessionId);
   return { summaryId, facts: results };

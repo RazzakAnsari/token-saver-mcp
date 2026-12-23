@@ -3,7 +3,7 @@ import path from "node:path";
 import { createTwoFilesPatch } from "diff";
 import { config } from "./config.js";
 import { db, now, recordSaving } from "./db.js";
-import { languageFor, outline } from "./outline.js";
+import { findSymbol, languageFor, outline } from "./outline.js";
 import { estimateTokens, sha1 } from "./text.js";
 
 export type ReadMode = "auto" | "full" | "outline" | "lines";
@@ -15,6 +15,7 @@ export interface ReadOptions {
   end_line?: number;
   session_id?: string;
   force?: boolean;
+  symbol?: string;
 }
 
 function resolveAllowed(p: string): string {
@@ -55,7 +56,14 @@ export function readFileCached(o: ReadOptions): string {
   let body: string;
   let deliveredFull = false;
 
-  if (mode === "lines") {
+  if (o.symbol) {
+    const found = findSymbol(content, o.symbol, languageFor(abs));
+    if (!found) {
+      body = `${header}\nsymbol "${o.symbol}" not found. Outline:\n${outline(content, languageFor(abs)).join("\n")}`;
+    } else {
+      body = `${header}\n${o.symbol} (lines ${found.start}-${found.end}):\n${numbered(lines.slice(found.start - 1, found.end), found.start)}`;
+    }
+  } else if (mode === "lines") {
     const start = Math.max(1, o.start_line ?? 1);
     const end = Math.min(lines.length, o.end_line ?? start + 199);
     body = `${header}\nlines ${start}-${end}:\n${numbered(lines.slice(start - 1, end), start)}`;
@@ -81,7 +89,7 @@ export function readFileCached(o: ReadOptions): string {
       deliveredFull = true;
     } else if (mode === "auto" && fullTokens > config.largeFileTokens) {
       const entries = outline(content, languageFor(abs));
-      body = `${header}\nLarge file, showing outline. Use mode=lines with start_line/end_line for bodies, or mode=full.\n${entries.join("\n") || "(no symbols found)"}`;
+      body = `${header}\nLarge file, showing outline. Use symbol=<name> for one function/class, mode=lines for a range, or mode=full.\n${entries.join("\n") || "(no symbols found)"}`;
     } else {
       body = `${header}\n${numbered(lines, 1)}`;
       deliveredFull = true;

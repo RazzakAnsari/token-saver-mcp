@@ -123,6 +123,7 @@ Usage:
   token-saver-mcp uninstall --project <dir>
   token-saver-mcp uninstall --purge       Also delete all saved memory (${dataHome})
   token-saver-mcp config                  Print a config snippet for any MCP client
+  token-saver-mcp projects                List memory banks (one per project, plus "global")
   token-saver-mcp stats [days]            Show measured token savings
   token-saver-mcp maintain [bank]         Dedupe, expire and backfill embeddings
   token-saver-mcp export [bank]           Export a bank to JSON
@@ -146,7 +147,7 @@ function setup(args: string[]): void {
     fs.copyFileSync(ruleTemplate, ruleFile);
     console.log(`Updated ${mcpFile}\nWrote ${ruleFile}`);
   } else {
-    addServer(globalMcpFile, bank ? { TOKEN_SAVER_BANK: bank } : {});
+    addServer(globalMcpFile, bank ? { TOKEN_SAVER_BANK: bank } : { TOKEN_SAVER_WORKSPACE: "${workspaceFolder}" });
     console.log(`Updated ${globalMcpFile}`);
     if (!args.includes("--no-hook")) {
       addSessionHook();
@@ -200,6 +201,12 @@ export async function runCli(cmd: string, args: string[]): Promise<void> {
       const bank = typeof roots[0] === "string" ? bankName(roots[0]) : null;
       const context = bank ? `${USAGE_RULE} In this workspace pass bank="${bank}" to token-saver tools.` : USAGE_RULE;
       process.stdout.write(JSON.stringify({ additional_context: context }) + "\n");
+      return;
+    }
+    case "projects": {
+      const { banks } = await import("./memory.js");
+      const list = banks();
+      console.log(list.length ? list.map((b) => `${b.bank.padEnd(32)} ${b.active} memories`).join("\n") : "No memory saved yet.");
       return;
     }
     case "stats": {

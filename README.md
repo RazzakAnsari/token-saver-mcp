@@ -13,7 +13,7 @@ Inspired by [Hindsight](https://github.com/hindsightai/hindsight)'s retain / rec
 | `memory_retain` | Saving facts once; exact and near duplicates are merged, and a `key` replaces outdated facts |
 | `memory_recall` | Hybrid keyword (SQLite FTS5 / BM25) + semantic (local MiniLM embeddings) search, top-k within a token budget |
 | `memory_reflect` | Condensing many memories into a few cited bullets (extractive, no LLM) |
-| `file_read` | Saying "UNCHANGED" or sending a diff for files already read in the session; outlines for large files |
+| `file_read` | Saying "UNCHANGED" or sending a diff for files already read in the session; outlines for large files; `symbol=<name>` returns just one function or class |
 | `compress_text` | Collapsing repeated log lines, outlining code, trimming JSON, summarising prose; the original stays local |
 | `expand_ref` | Fetching exact lines from compressed text by range or regex |
 | `memory_admin` | list / forget / history / banks / maintain / export / stats / status |
@@ -26,14 +26,15 @@ There are only nine tools, with short schemas, on purpose: tool descriptions are
 
 | Scenario | Normal | Plugin | Saved |
 | --- | ---: | ---: | ---: |
-| Read 14 source files, then revisit them | 33,980 | 17,383 | 49% |
-| Re-read a file after a small edit | 900 | 98 | 89% |
+| Read 14 source files, then revisit them | 37,096 | 18,925 | 49% |
+| Re-read a file after a small edit | 925 | 98 | 89% |
+| Change one function in a large file (outline + symbol) | 4,628 | 1,284 | 72% |
 | Failing `npm install` log (36 lines) | 730 | 665 | 9% |
 | `npm ls --all` output (244 lines) | 2,118 | 384 | 82% |
-| New chat: regain project context | 1,665 | 674 | 60% |
-| **Total** | **39,393** | **19,204** | **51%** |
+| New chat: regain project context | 1,886 | 684 | 64% |
+| **Total** | **47,383** | **22,040** | **53%** |
 
-The plugin's fixed cost is about 1,250 tokens per model request (tool schemas + instructions) in clients that send full schemas every time. Short outputs barely benefit; the gains come from long output, repeated file reads and memory across chats.
+The plugin's fixed cost is about 1,400 tokens per model request (tool schemas + instructions) in clients that send full schemas every time. Short outputs barely benefit; the gains come from long output, repeated file reads and memory across chats.
 
 ## Install (global, every project)
 
@@ -49,7 +50,9 @@ Restart Cursor. `setup` does two things, both global:
 - adds the server to `~/.cursor/mcp.json`, so the tools are available in **every** project;
 - adds a `sessionStart` hook to `~/.cursor/hooks.json` that tells every new chat to use them, so you never have to mention token-saver in a prompt (skip it with `setup --no-hook`).
 
-Each project automatically gets its own memory bank (named after the project folder) when the client reports its workspace folder.
+### Many projects, zero config
+
+The global entry passes `TOKEN_SAVER_WORKSPACE=${workspaceFolder}`, so every project you open gets its own memory bank named after its folder (`C:\work\My Shop` → `my-shop`). The hook also tells each chat which bank to use. Preferences (`kind: preference`) are saved to a shared `global` bank that every project sees, so you only state them once. `token-saver-mcp projects` lists all banks.
 
 The first semantic search downloads `Xenova/all-MiniLM-L6-v2` (about 23 MB) into `~/.token-saver/models`; after that it runs offline. If the model can't load, the server falls back to keyword search automatically.
 
