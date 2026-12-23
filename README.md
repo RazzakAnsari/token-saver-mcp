@@ -25,7 +25,7 @@ There are only nine tools on purpose: every tool description is sent to the mode
 Requires Node.js 22.13+ (uses the built-in `node:sqlite`, so there is no native build). Same commands on Windows PowerShell, macOS and Linux:
 
 ```bash
-npm install -g github:RazzakAnsari/token-saver-mcp
+npm install -g https://github.com/RazzakAnsari/token-saver-mcp/archive/refs/heads/main.tar.gz
 token-saver-mcp setup
 ```
 
@@ -44,7 +44,7 @@ This writes `.cursor/mcp.json` and `.cursor/rules/token-saver.mdc` in that proje
 ### Update
 
 ```bash
-npm install -g github:RazzakAnsari/token-saver-mcp
+npm install -g https://github.com/RazzakAnsari/token-saver-mcp/archive/refs/heads/main.tar.gz
 ```
 
 ## Uninstall
