@@ -8,6 +8,8 @@ const projectRoot = path.resolve(here, "..");
 const entry = path.join(projectRoot, "dist", "index.js");
 const ruleTemplate = path.join(projectRoot, "templates", "token-saver.mdc");
 const globalMcpFile = path.join(os.homedir(), ".cursor", "mcp.json");
+const globalHooksFile = path.join(os.homedir(), ".cursor", "hooks.json");
+const HOOK_COMMAND = `node "${entry}" hook session-start`;
 const dataHome = path.resolve(process.env.TOKEN_SAVER_HOME || path.join(os.homedir(), ".token-saver"));
 const SERVER_NAME = "token-saver";
 
@@ -43,6 +45,42 @@ function removeServer(file: string): boolean {
   return true;
 }
 
+type HookEntry = { command?: string; [k: string]: unknown };
+type HooksJson = { version?: number; hooks?: Record<string, HookEntry[]> };
+
+const isOurHook = (h: HookEntry) => typeof h.command === "string" && /token-saver-mcp.*hook session-start/.test(h.command);
+
+function readJson<T>(file: string): T | Record<string, never> {
+  if (!fs.existsSync(file)) return {};
+  const raw = fs.readFileSync(file, "utf8").trim();
+  return raw ? (JSON.parse(raw) as T) : {};
+}
+
+function writeJson(file: string, json: unknown): void {
+  if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.bak`);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(json, null, 2) + "\n");
+}
+
+function addSessionHook(): void {
+  const json = readJson<HooksJson>(globalHooksFile) as HooksJson;
+  json.version ??= 1;
+  json.hooks ??= {};
+  const list = (json.hooks.sessionStart ?? []).filter((h) => !isOurHook(h));
+  list.push({ command: HOOK_COMMAND, timeout: 10 });
+  json.hooks.sessionStart = list;
+  writeJson(globalHooksFile, json);
+}
+
+function removeSessionHook(): boolean {
+  const json = readJson<HooksJson>(globalHooksFile) as HooksJson;
+  const list = json.hooks?.sessionStart;
+  if (!list?.some(isOurHook)) return false;
+  json.hooks!.sessionStart = list.filter((h) => !isOurHook(h));
+  writeJson(globalHooksFile, json);
+  return true;
+}
+
 function flag(args: string[], name: string): string | undefined {
   const i = args.indexOf(name);
   return i >= 0 ? args[i + 1] : undefined;
@@ -52,7 +90,8 @@ const HELP = `token-saver-mcp
 
 Usage:
   token-saver-mcp                         Start the MCP server on stdio
-  token-saver-mcp setup                   Install globally for Cursor (every project)
+  token-saver-mcp setup [--no-hook]       Install globally for Cursor (every project); the
+                                          sessionStart hook tells every new chat to use it
   token-saver-mcp setup --project <dir>   Install for one project (+ .cursor/rules/token-saver.mdc)
   token-saver-mcp uninstall               Remove the global Cursor entry
   token-saver-mcp uninstall --project <dir>
@@ -82,10 +121,12 @@ function setup(args: string[]): void {
     console.log(`Updated ${mcpFile}\nWrote ${ruleFile}`);
   } else {
     addServer(globalMcpFile, bank ? { TOKEN_SAVER_BANK: bank } : {});
-    console.log(
-      `Updated ${globalMcpFile}\n` +
-        "token-saver is now available in every Cursor project. Each project gets its own memory bank automatically.",
-    );
+    console.log(`Updated ${globalMcpFile}`);
+    if (!args.includes("--no-hook")) {
+      addSessionHook();
+      console.log(`Updated ${globalHooksFile} (every new chat is told to use token-saver)`);
+    }
+    console.log("token-saver is now available in every Cursor project. Each project gets its own memory bank automatically.");
   }
   console.log("Restart Cursor (or toggle token-saver in Settings > MCP) to load it.");
 }
@@ -100,6 +141,7 @@ function uninstall(args: string[]): void {
     console.log(removed ? `Removed token-saver from ${dir}` : `token-saver was not configured in ${dir}`);
   } else {
     console.log(removeServer(globalMcpFile) ? `Removed token-saver from ${globalMcpFile}` : "No global Cursor entry found.");
+    if (removeSessionHook()) console.log(`Removed token-saver hook from ${globalHooksFile}`);
   }
   if (args.includes("--purge")) {
     fs.rmSync(dataHome, { recursive: true, force: true });
@@ -124,6 +166,12 @@ export async function runCli(cmd: string, args: string[]): Promise<void> {
     case "remove":
       uninstall(args);
       return;
+    case "hook": {
+      if (args[0] !== "session-start") throw new Error(`unknown hook: ${args[0]}`);
+      const { USAGE_RULE } = await import("./instructions.js");
+      process.stdout.write(JSON.stringify({ additional_context: USAGE_RULE }) + "\n");
+      return;
+    }
     case "stats": {
       const { savingsReport } = await import("./stats.js");
       console.log(savingsReport(Number(args[0] ?? 30)));

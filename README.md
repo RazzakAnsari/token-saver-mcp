@@ -29,7 +29,12 @@ npm install -g https://github.com/RazzakAnsari/token-saver-mcp/archive/refs/head
 token-saver-mcp setup
 ```
 
-Restart Cursor. `setup` adds the server to `~/.cursor/mcp.json`, so it runs in **every** project. The server sends its own usage instructions to the agent, so no per-project rule is needed, and each project automatically gets its own memory bank (named after the project folder).
+Restart Cursor. `setup` does two things, both global:
+
+- adds the server to `~/.cursor/mcp.json`, so the tools are available in **every** project;
+- adds a `sessionStart` hook to `~/.cursor/hooks.json` that tells every new chat to use them, so you never have to mention token-saver in a prompt (skip it with `setup --no-hook`).
+
+Each project automatically gets its own memory bank (named after the project folder) when the client reports its workspace folder.
 
 The first semantic search downloads `Xenova/all-MiniLM-L6-v2` (about 23 MB) into `~/.token-saver/models`; after that it runs offline. If the model can't load, the server falls back to keyword search automatically.
 
@@ -50,7 +55,7 @@ npm install -g https://github.com/RazzakAnsari/token-saver-mcp/archive/refs/head
 ## Uninstall
 
 ```bash
-token-saver-mcp uninstall            # remove from Cursor, keep your memory
+token-saver-mcp uninstall            # remove from Cursor (server + hook), keep your memory
 token-saver-mcp uninstall --purge    # also delete ~/.token-saver (all memory)
 npm uninstall -g token-saver-mcp
 ```
